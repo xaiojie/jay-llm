@@ -23,7 +23,7 @@ The project requires Python 3.12 and PyTorch 2.9 or newer. Runtime device priori
 
 ## Frozen configurations
 
-- `configs/smoke.yaml`: approximately 0.3M parameters, 40 optimizer steps, 5-minute hard ceiling.
+- `configs/smoke.yaml`: 167,296 parameters, 40 optimizer steps, 5-minute hard ceiling.
 - `configs/jay-llm-50m.yaml`: 24K vocabulary, 512 context, 512 embedding, 8 layers, 8 heads, independent output head. This config is not run in M0/M1.
 
 The design freeze and executable implementation plan are in `docs/superpowers/`.

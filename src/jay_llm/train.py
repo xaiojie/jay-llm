@@ -62,22 +62,31 @@ def _batch_at(
     return inputs, targets
 
 
-def _scheduler_for(
-    optimizer: AdamW,
+def build_optimizer_and_scheduler(
+    model: nn.Module,
     training_config: TrainingConfig,
-) -> WarmupCosineScheduler:
+) -> tuple[AdamW, WarmupCosineScheduler]:
+    """Build the exact optimizer and scheduler required by checkpoints."""
+
+    optimizer = AdamW(
+        model.parameters(),
+        lr=training_config.learning_rate,
+        betas=training_config.betas,
+        weight_decay=training_config.weight_decay,
+    )
     if training_config.warmup_ratio == 0 or training_config.max_steps == 1:
         warmup_steps = 0
     else:
         warmup_steps = max(1, int(training_config.max_steps * training_config.warmup_ratio))
         warmup_steps = min(warmup_steps, training_config.max_steps - 1)
-    return WarmupCosineScheduler(
+    scheduler = WarmupCosineScheduler(
         optimizer,
         total_steps=training_config.max_steps,
         warmup_steps=warmup_steps,
         peak_lr=training_config.learning_rate,
         min_lr=training_config.learning_rate * training_config.min_lr_ratio,
     )
+    return optimizer, scheduler
 
 
 def _loss_for_batch(
@@ -154,13 +163,7 @@ def train_steps(
     metrics_path = destination / "metrics.jsonl"
 
     model.to(device)
-    optimizer = AdamW(
-        model.parameters(),
-        lr=training_config.learning_rate,
-        betas=training_config.betas,
-        weight_decay=training_config.weight_decay,
-    )
-    scheduler = _scheduler_for(optimizer, training_config)
+    optimizer, scheduler = build_optimizer_and_scheduler(model, training_config)
 
     if resume_path is None:
         if metrics_path.exists():

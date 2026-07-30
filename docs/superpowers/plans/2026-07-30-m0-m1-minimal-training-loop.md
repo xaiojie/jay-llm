@@ -625,7 +625,7 @@ Expected: tokenizer and manifest commands exit 0, special IDs match 0-3, and the
 - [ ] **Step 2: Train the first bounded segment on explicit MPS**
 
 ```bash
-time uv run python scripts/train.py --config configs/smoke.yaml --device mps --max-steps 20
+time uv run python scripts/train.py --config configs/smoke.yaml --device mps --max-steps 20 --overfit-single-batch
 ```
 
 Expected: finishes far below 30 minutes, reports step 20, a lower final loss, and `step-000020.pt`.
@@ -633,7 +633,7 @@ Expected: finishes far below 30 minutes, reports step 20, a lower final loss, an
 - [ ] **Step 3: Simulate exit and resume in a new process**
 
 ```bash
-time uv run python scripts/train.py --config configs/smoke.yaml --device mps --resume outputs/m1-smoke/run/checkpoints/step-000020.pt --max-steps 40
+time uv run python scripts/train.py --config configs/smoke.yaml --device mps --resume outputs/m1-smoke/run/checkpoints/step-000020.pt --max-steps 40 --overfit-single-batch
 ```
 
 Expected: begins from completed step 20 and ends at step 40 without resetting tokens, optimizer, or scheduler.
