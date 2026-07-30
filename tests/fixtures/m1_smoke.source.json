@@ -1,0 +1,7 @@
+{
+  "formal_pretraining_approved": false,
+  "selection": "verbatim non-sensitive excerpts supplied by the user",
+  "source_file": "JAY_LLM_NEW_PROJECT_HANDOFF.md",
+  "source_sha256": "2ec94060cc4dc19db4f6c3ddb589c52c69e22eb58d00287f86996025b7e955dc",
+  "usage": "local M1 smoke test only"
+}

@@ -1,0 +1,81 @@
+- 项目名：`Jay-LLM`。
+
+- 第一版模型：约 40M-50M 参数的中文 decoder-only Transformer。
+
+- 权重必须从随机初始化开始训练。
+
+- 第一版目标是跑通完整 LLM 生命周期并形成可继续扩展的工程，而不是追求通用聊天模型排行榜。
+
+- 最终预训练语料目标量级：约 50M-200M tokens；先用小样本验证全链路。
+
+- 后续阶段才考虑指令微调、偏好优化、LoRA、KV Cache、量化和 Ollama/GGUF 导出。
+
+- 机器：Apple Silicon MacBook Air，M4，16GB 统一内存。
+
+- 系统自带 Python 是 3.9，不应直接污染；本机已有 `uv`，项目建议固定 Python 3.12。
+
+- 训练必须支持 PyTorch MPS。基础 smoke test 默认 float32；bf16/fp16 只能在数值稳定性测试通过后作为可选优化。
+
+- 不下载完整 Project Gutenberg 数据集：参考仓库说明它约需 50GB，已超过当前安全磁盘预算。
+
+- 不把任何 API Key、代理 Token 或此前其他项目的凭据复制进本项目。
+
+- 为中文及中英混合文本训练自己的 BPE tokenizer，目标词表 24,000。
+
+- 不沿用 GPT-2 英文 `tiktoken` 词表作为正式 tokenizer。
+
+- 文档之间必须插入 EOS，不能把不同文档无边界拼接。
+
+- 词表小于 65536，预分词 token 分片优先使用 `uint16`。
+
+- 输入支持 `.txt` 和 `.jsonl`，JSONL 至少允许配置文本字段。
+
+- 在文档级别去空、Unicode 规范化、最短长度过滤、精确去重；近重复去重可以作为后续阶段。
+
+- 按文档哈希拆分 train/validation/test，避免同一文档泄漏到不同集合。
+
+- 数据集按 `context_length + 1` 构造 next-token prediction 样本。
+
+- MPS/CUDA/CPU 自动选择和显式覆盖。
+
+- 梯度累积、warmup、cosine decay、梯度裁剪。
+
+- 训练损失、验证损失、perplexity、tokens/sec、累计 tokens 和学习率日志。
+
+- JSONL 指标日志，避免强制依赖在线监控服务。
+
+- `resume` 必须能从最近检查点继续，而不是只加载权重重新训练。
+
+- 首先完成 tiny config 单批次过拟合测试；loss 应明显下降。
+
+- 训练/验证拆分、标签右移、因果掩码和 padding ignore index 都要有测试。
+
+- 建立 uv/Python 3.12 环境。
+
+- 检查 MPS。
+
+- 固定配置模型和文件结构。
+
+- 写 README 和数据许可证规则。
+
+- 使用极小样本文本训练临时 tokenizer。
+
+- tiny GPT 前向、反向、单批次过拟合。
+
+- 训练几十步后能生成文本。
+
+- 保存、退出、恢复后 step/loss 连续。
+
+- `uv run pytest` 全部通过。
+
+- smoke 训练在 MPS 上实际运行，而不是仅代码声明支持。
+
+- tiny 模型能在单批次上明显过拟合。
+
+- 因果性测试证明未来 token 不影响较早位置 logits。
+
+- 保存和恢复后，模型输出与训练 step 可复现。
+
+- tokenizer 对中英文和特殊 token round-trip 正确。
+
+- 正式配置精确参数量处于目标范围。
