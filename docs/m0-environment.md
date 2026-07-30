@@ -110,3 +110,18 @@ Jay-LLM 生命周期并形成可继续扩展的敂敂
 ```
 
 This small-data memorization result proves only the M1 engineering loop. It is not a field result, model-quality claim, formal corpus approval, or completion of `Jay-LLM-50M` training.
+
+## Final verification audit
+
+Fresh commands after implementation reported:
+
+- `uv run pytest -q`: 45 passed in 12.14 seconds.
+- `uv run ruff check .`: all checks passed.
+- `uv run python -m compileall -q src scripts tests`: exit 0.
+- repeated explicit MPS forward/backward: device `mps`, finite loss and gradients.
+- repeated step 40 generation: checkpoint step 40 and 32 decoded new tokens.
+- project size including `.venv`: 651 MiB; `.venv`: 646 MiB; ignored `outputs/`: 4.0 MiB.
+- no non-Git project file larger than 1 GiB.
+- metrics continuity query: true for 40 rows, step 20→21, and 2,560→2,688 cumulative tokens.
+
+The final reference audit returned commit `f77106d3c66dc249e6b16e4b056534b4ca1820e6`, empty `git status --short`, and a clean `git diff --quiet` result. The reference repository was not modified.
