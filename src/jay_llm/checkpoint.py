@@ -156,6 +156,45 @@ def _validated_payload(
     return payload
 
 
+def _load_validated_payload(
+    path: Path,
+    model_config: ModelConfig,
+    training_config: TrainingConfig,
+    tokenizer_sha256: str,
+    *,
+    map_location: str | torch.device,
+) -> dict[str, Any]:
+    _validate_tokenizer_sha256(tokenizer_sha256)
+    source = Path(path).resolve()
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    payload = torch.load(source, map_location=map_location, weights_only=False)
+    return _validated_payload(payload, model_config, training_config, tokenizer_sha256)
+
+
+def load_inference_checkpoint(
+    path: Path,
+    model: nn.Module,
+    model_config: ModelConfig,
+    training_config: TrainingConfig,
+    tokenizer_sha256: str,
+    *,
+    map_location: str | torch.device = "cpu",
+) -> TrainState:
+    """Validate a trusted local checkpoint and restore model weights only."""
+
+    payload = _load_validated_payload(
+        path,
+        model_config,
+        training_config,
+        tokenizer_sha256,
+        map_location=map_location,
+    )
+    restored_state = TrainState(**payload["train_state"])
+    model.load_state_dict(payload["model_state"], strict=True)
+    return restored_state
+
+
 def load_checkpoint(
     path: Path,
     model: nn.Module,
@@ -169,12 +208,13 @@ def load_checkpoint(
 ) -> TrainState:
     """Strictly validate and restore a checkpoint created by this local project."""
 
-    _validate_tokenizer_sha256(tokenizer_sha256)
-    source = Path(path).resolve()
-    if not source.is_file():
-        raise FileNotFoundError(source)
-    payload = torch.load(source, map_location=map_location, weights_only=False)
-    payload = _validated_payload(payload, model_config, training_config, tokenizer_sha256)
+    payload = _load_validated_payload(
+        path,
+        model_config,
+        training_config,
+        tokenizer_sha256,
+        map_location=map_location,
+    )
 
     restored_state = TrainState(**payload["train_state"])
     model.load_state_dict(payload["model_state"], strict=True)
