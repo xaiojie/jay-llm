@@ -50,11 +50,11 @@
 Run:
 
 ```bash
-/Users/jay/.local/share/uv/python/cpython-3.12.11-macos-aarch64-none/bin/python3.12 -m pip install --user uv
-/Users/jay/Library/Python/3.12/bin/uv --version
+curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+/Users/jay/.local/bin/uv --version
 ```
 
-Expected: the second command prints a uv version; the total download is far below 1 GB.
+Expected: the second command prints a uv version; the standalone binary is installed without modifying the uv-managed Python or shell configuration, and the total download is far below 1 GB.
 
 - [ ] **Step 2: Write failing configuration and device tests**
 
@@ -103,7 +103,7 @@ Write `.python-version` as `3.12`, define the dependencies and `src` package in 
 Run:
 
 ```bash
-/Users/jay/Library/Python/3.12/bin/uv sync --group dev
+/Users/jay/.local/bin/uv sync --group dev
 uv run python --version
 uv run python -c 'import torch; print(torch.__version__)'
 ```
