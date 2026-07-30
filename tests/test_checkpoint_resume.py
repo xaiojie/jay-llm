@@ -165,3 +165,36 @@ def test_checkpoint_rejects_tokenizer_mismatch_before_mutating_model(tmp_path: P
 
     for expected, actual in zip(before, restored_model.parameters(), strict=True):
         torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS is unavailable")
+def test_checkpoint_restores_rng_when_model_is_loaded_on_mps(tmp_path: Path) -> None:
+    device = torch.device("mps")
+    model, optimizer, scheduler = build_training_objects()
+    model.to(device)
+    checkpoint_path = tmp_path / "step-000000.pt"
+    save_checkpoint(
+        checkpoint_path,
+        model,
+        optimizer,
+        scheduler,
+        TrainState(),
+        model_config(),
+        training_config(),
+        TOKENIZER_SHA,
+    )
+    restored_model, restored_optimizer, restored_scheduler = build_training_objects()
+    restored_model.to(device)
+
+    restored_state = load_checkpoint(
+        checkpoint_path,
+        restored_model,
+        restored_optimizer,
+        restored_scheduler,
+        model_config(),
+        training_config(),
+        TOKENIZER_SHA,
+        map_location=device,
+    )
+
+    assert restored_state == TrainState()

@@ -47,17 +47,17 @@ def _capture_rng_state() -> dict[str, Any]:
 
 def _restore_rng_state(state: dict[str, Any]) -> None:
     random.setstate(state["python"])
-    torch.set_rng_state(state["torch_cpu"])
+    torch.set_rng_state(state["torch_cpu"].cpu())
     if "torch_cuda" in state:
         if not torch.cuda.is_available():
             raise RuntimeError("checkpoint contains CUDA RNG state but CUDA is unavailable")
-        torch.cuda.set_rng_state_all(state["torch_cuda"])
+        torch.cuda.set_rng_state_all([rng_state.cpu() for rng_state in state["torch_cuda"]])
     if "torch_mps" in state:
         if not torch.backends.mps.is_available():
             raise RuntimeError("checkpoint contains MPS RNG state but MPS is unavailable")
         if not hasattr(torch.mps, "set_rng_state"):
             raise RuntimeError("this PyTorch build cannot restore MPS RNG state")
-        torch.mps.set_rng_state(state["torch_mps"])
+        torch.mps.set_rng_state(state["torch_mps"].cpu())
 
 
 def _validate_tokenizer_sha256(value: str) -> None:
