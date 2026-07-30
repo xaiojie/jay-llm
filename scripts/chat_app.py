@@ -41,21 +41,26 @@ async def on_chat_start() -> None:
 async def on_message(message: chainlit.Message) -> None:
     """Generate one independent continuation and stream Unicode-safe chunks."""
 
+    try:
+        prepared = RUNTIME.prepare_prompt(message.content)
+    except Exception as error:
+        await chainlit.Message(content=f"本地推理失败：{error}", author="Jay-LLM").send()
+        return
+
+    if prepared.truncated:
+        await chainlit.Message(
+            content=(
+                f"输入编码为 {prepared.original_token_count} token，超过上下文长度 "
+                f"{RUNTIME.config.model.context_length}；已保留最后 "
+                f"{RUNTIME.config.model.context_length} token。"
+            ),
+            author="Jay-LLM",
+        ).send()
+
     out_message = chainlit.Message(content="", author="Jay-LLM")
     await out_message.send()
     visible_output = False
     try:
-        prepared = RUNTIME.prepare_prompt(message.content)
-        if prepared.truncated:
-            await chainlit.Message(
-                content=(
-                    f"输入编码为 {prepared.original_token_count} token，超过上下文长度 "
-                    f"{RUNTIME.config.model.context_length}；已保留最后 "
-                    f"{RUNTIME.config.model.context_length} token。"
-                ),
-                author="系统",
-            ).send()
-
         decoder = BufferedTokenDecoder(RUNTIME.tokenizer)
         async with INFERENCE_LOCK:
             token_stream = stream_generate(
