@@ -2,7 +2,7 @@ import pytest
 import torch
 from torch import nn
 
-from jay_llm.generation import generate
+from jay_llm.generation import generate, stream_generate
 
 
 class NextTokenModel(nn.Module):
@@ -20,6 +20,61 @@ class NextTokenModel(nn.Module):
         logits = torch.full((*input_ids.shape, self.vocab_size), -100.0)
         logits[:, -1, token] = 100.0
         return logits
+
+
+class FailingModel(nn.Module):
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        raise RuntimeError("generation failed")
+
+
+def test_stream_generation_yields_tokens_through_eos() -> None:
+    model = NextTokenModel([5, 3, 9])
+
+    tokens = list(
+        stream_generate(
+            model,
+            torch.tensor([[2]]),
+            max_new_tokens=5,
+            context_length=8,
+            eos_id=3,
+        )
+    )
+
+    assert [token.tolist() for token in tokens] == [[[5]], [[3]]]
+    assert model.calls == 2
+
+
+def test_stream_generation_restores_training_mode() -> None:
+    model = NextTokenModel([5])
+    model.train()
+
+    list(
+        stream_generate(
+            model,
+            torch.tensor([[2]]),
+            max_new_tokens=1,
+            context_length=8,
+        )
+    )
+
+    assert model.training
+
+
+def test_stream_generation_restores_training_mode_after_error() -> None:
+    model = FailingModel()
+    model.train()
+
+    with pytest.raises(RuntimeError, match="generation failed"):
+        list(
+            stream_generate(
+                model,
+                torch.tensor([[2]]),
+                max_new_tokens=1,
+                context_length=8,
+            )
+        )
+
+    assert model.training
 
 
 def test_greedy_generation_appends_and_stops_at_eos() -> None:
@@ -84,4 +139,26 @@ def test_generation_rejects_invalid_sampling_values(
             context_length=8,
             temperature=temperature,
             top_k=top_k,
+        )
+
+
+@pytest.mark.parametrize(
+    ("temperature", "top_k", "message"),
+    [(-0.1, None, "temperature"), (0.0, 0, "top_k")],
+)
+def test_stream_generation_rejects_invalid_sampling_values(
+    temperature: float,
+    top_k: int | None,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        list(
+            stream_generate(
+                NextTokenModel([1]),
+                torch.tensor([[2]]),
+                max_new_tokens=1,
+                context_length=8,
+                temperature=temperature,
+                top_k=top_k,
+            )
         )
