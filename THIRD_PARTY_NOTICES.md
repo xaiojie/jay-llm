@@ -11,3 +11,19 @@ The Chainlit interaction pattern in `scripts/chat_app.py` is adapted from:
 - License: Apache License 2.0; see `LICENSES/Apache-2.0.txt`
 
 Jay-LLM modifications replace the Qwen3 model, tokenizer, ChatML prompt, KV-cache generator, checkpoint loader, and long-context defaults with the native Jay-LLM inference runtime, bounded stateless continuation, and Unicode-safe ByteLevel decoding.
+
+## mwparserfromhell
+
+Used as a runtime dependency to parse and strip MediaWiki markup from offline Wikipedia XML dumps without copying upstream source into this repository:
+
+- Package: `mwparserfromhell`
+- Upstream URL: https://github.com/earwig/mwparserfromhell
+- License: MIT License
+
+## opencc-python-reimplemented / OpenCC
+
+Used as a runtime dependency for Traditional-to-Simplified (`t2s`) Chinese conversion without copying upstream source into this repository:
+
+- Package: `opencc-python-reimplemented`
+- Upstream URLs: https://github.com/yichen0831/opencc-python and https://github.com/BYVoid/OpenCC
+- License: Apache License 2.0; see `LICENSES/Apache-2.0.txt`

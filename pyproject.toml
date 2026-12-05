@@ -9,7 +9,9 @@ description = "A small Chinese decoder-only GPT built and trained from random in
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+  "mwparserfromhell>=0.7,<0.8",
   "numpy>=2.1,<3",
+  "opencc-python-reimplemented>=0.1.7,<0.2",
   "pyyaml>=6.0.2,<7",
   "tokenizers>=0.21,<1",
   "torch>=2.9,<3",
