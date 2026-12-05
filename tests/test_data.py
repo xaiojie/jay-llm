@@ -1,12 +1,16 @@
+import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 
+from jay_llm.corpus import iter_corpus_records
 from jay_llm.data import (
     TokenWindowDataset,
     load_token_shard_manifest,
+    normalize_document,
     normalize_documents,
     split_name,
     write_token_shard,
@@ -107,3 +111,91 @@ def test_dataset_rejects_data_shorter_than_context_plus_one(
 
     with pytest.raises(ValueError, match=r"context_length \+ 1"):
         TokenWindowDataset(manifest, context_length=128)
+
+
+def test_normalize_document_handles_one_value_without_building_a_list() -> None:
+    assert normalize_document("  ＡＢＣ  ") == "ABC"
+    assert normalize_document(" ", min_length=1) is None
+
+
+def write_valid_corpus_record(path: Path, *, split: str, text: str) -> None:
+    payload = {
+        "document_id": f"{split}:1",
+        "source_id": "fixture",
+        "title": "fixture",
+        "revision_or_ebook_id": "1",
+        "source_url": "https://example.invalid/fixture",
+        "license": "test",
+        "split": split,
+        "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "character_count": len(text),
+        "text": text,
+    }
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+class SinglePassDocuments:
+    def __init__(self, values: list[str]) -> None:
+        self.values = values
+        self.iterations = 0
+
+    def __iter__(self):
+        self.iterations += 1
+        if self.iterations > 1:
+            raise AssertionError("document source was iterated twice")
+        yield from self.values
+
+
+def test_shard_writer_consumes_source_once_and_deduplicates_by_hash(
+    tmp_path: Path,
+    trained_tokenizer,
+) -> None:
+    tokenizer, metadata = trained_tokenizer
+    documents = SinglePassDocuments(["第一篇文档", "第一篇文档", "第二篇文档"])
+
+    manifest = write_token_shard(
+        documents,
+        tokenizer,
+        tmp_path / "train.bin",
+        split="train",
+        tokenizer_sha256=metadata.tokenizer_sha256,
+    )
+
+    assert documents.iterations == 1
+    assert manifest.document_count == 2
+
+
+def test_jsonl_shard_input_cannot_claim_a_different_split(tmp_path: Path) -> None:
+    path = tmp_path / "validation.jsonl"
+    write_valid_corpus_record(path, split="validation", text="验证集正文" * 60)
+
+    with pytest.raises(ValueError, match="expected train"):
+        list(iter_corpus_records(path, expected_split="train"))
+
+
+def test_shard_writer_cleans_up_after_generator_failure(
+    tmp_path: Path,
+    trained_tokenizer,
+) -> None:
+    tokenizer, metadata = trained_tokenizer
+    before = set(tmp_path.iterdir())
+
+    def failing_documents():
+        yield "第一篇有效文档"
+        raise OSError("simulated source failure")
+
+    with pytest.raises(OSError, match="simulated"):
+        write_token_shard(
+            failing_documents(),
+            tokenizer,
+            tmp_path / "train.bin",
+            split="train",
+            tokenizer_sha256=metadata.tokenizer_sha256,
+        )
+
+    assert not (tmp_path / "train.bin").exists()
+    assert not (tmp_path / "train.manifest.json").exists()
+    assert set(tmp_path.iterdir()) == before

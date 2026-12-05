@@ -58,6 +58,15 @@ class TokenShardManifest:
         }
 
 
+def normalize_document(document: str, min_length: int = 1) -> str | None:
+    """Strip, NFKC-normalize, and length-filter one document."""
+
+    if min_length <= 0:
+        raise ValueError("min_length must be positive")
+    text = unicodedata.normalize("NFKC", document).strip()
+    return text if len(text) >= min_length else None
+
+
 def normalize_documents(documents: Iterable[str], min_length: int = 1) -> list[str]:
     """Strip, NFKC-normalize, filter, and exactly deduplicate documents."""
 
@@ -66,8 +75,8 @@ def normalize_documents(documents: Iterable[str], min_length: int = 1) -> list[s
     normalized: list[str] = []
     observed: set[str] = set()
     for document in documents:
-        text = unicodedata.normalize("NFKC", document).strip()
-        if len(text) < min_length or text in observed:
+        text = normalize_document(document, min_length=min_length)
+        if text is None or text in observed:
             continue
         observed.add(text)
         normalized.append(text)
@@ -132,41 +141,63 @@ def write_token_shard(
     source_sha256: str | None = None,
     min_length: int = 1,
 ) -> TokenShardManifest:
-    """Normalize documents and atomically write one uint16 token shard plus manifest."""
+    """Normalize documents and atomically write one uint16 token shard in a single pass."""
 
     if split not in {"train", "validation", "test"}:
         raise ValueError(f"invalid split: {split}")
-    normalized = normalize_documents(documents, min_length=min_length)
-    if not normalized:
-        raise ValueError("no documents remain after normalization")
+    if min_length <= 0:
+        raise ValueError("min_length must be positive")
     if tokenizer_sha256 is None:
         tokenizer_sha256 = hashlib.sha256(tokenizer.to_str().encode("utf-8")).hexdigest()
-    if source_sha256 is None:
-        source_sha256 = _documents_sha256(normalized)
     _validate_sha256(tokenizer_sha256, "tokenizer_sha256")
-    _validate_sha256(source_sha256, "source_sha256")
+    if source_sha256 is not None:
+        _validate_sha256(source_sha256, "source_sha256")
 
     destination = Path(output_path).resolve()
     if destination.suffix != ".bin":
         raise ValueError("token shard output must use the .bin suffix")
     destination.parent.mkdir(parents=True, exist_ok=True)
 
+    observed_hashes: set[bytes] = set()
+    computed_source_digest = hashlib.sha256() if source_sha256 is None else None
+    document_count = 0
+    normalized_character_count = 0
     token_count = 0
     with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
         temporary_path = Path(temporary.name)
         try:
-            for document in normalized:
-                token_ids = encode_document(tokenizer, document)
+            for document in documents:
+                text = normalize_document(document, min_length)
+                if text is None:
+                    continue
+                encoded_text = text.encode("utf-8")
+                text_hash = hashlib.sha256(encoded_text).digest()
+                if text_hash in observed_hashes:
+                    continue
+                observed_hashes.add(text_hash)
+                if computed_source_digest is not None:
+                    computed_source_digest.update(encoded_text)
+                    computed_source_digest.update(b"\0")
+                token_ids = encode_document(tokenizer, text)
                 if min(token_ids) < 0 or max(token_ids) > 65_535:
                     raise ValueError("token ID does not fit in uint16")
                 np.asarray(token_ids, dtype="<u2").tofile(temporary)
+                document_count += 1
+                normalized_character_count += len(text)
                 token_count += len(token_ids)
+            if document_count == 0:
+                raise ValueError("no documents remain after normalization")
             temporary.flush()
             os.fsync(temporary.fileno())
         except BaseException:
             temporary_path.unlink(missing_ok=True)
             raise
     os.replace(temporary_path, destination)
+
+    resolved_source_sha256 = (
+        source_sha256 if source_sha256 is not None else computed_source_digest.hexdigest()
+    )
+    _validate_sha256(resolved_source_sha256, "source_sha256")
 
     manifest_path = destination.with_suffix(".manifest.json")
     manifest = TokenShardManifest(
@@ -178,9 +209,9 @@ def write_token_shard(
         split=split,
         token_count=token_count,
         byte_count=destination.stat().st_size,
-        document_count=len(normalized),
-        normalized_character_count=sum(len(document) for document in normalized),
-        source_sha256=source_sha256,
+        document_count=document_count,
+        normalized_character_count=normalized_character_count,
+        source_sha256=resolved_source_sha256,
         tokenizer_sha256=tokenizer_sha256,
         eos_id=SPECIAL_TOKEN_IDS["<|eos|>"],
     )
@@ -194,10 +225,14 @@ def write_token_shard(
         dir=destination.parent,
         delete=False,
     ) as temporary_manifest:
-        temporary_manifest.write(payload)
-        temporary_manifest.flush()
-        os.fsync(temporary_manifest.fileno())
         temporary_manifest_path = Path(temporary_manifest.name)
+        try:
+            temporary_manifest.write(payload)
+            temporary_manifest.flush()
+            os.fsync(temporary_manifest.fileno())
+        except BaseException:
+            temporary_manifest_path.unlink(missing_ok=True)
+            raise
     os.replace(temporary_manifest_path, manifest_path)
     return manifest
 

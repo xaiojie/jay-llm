@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
         "verify_sources.py",
         "prepare_corpus.py",
         "train_tokenizer.py",
+        "pretokenize.py",
     ],
 )
 def test_cli_help_exits_zero(script: str) -> None:
@@ -79,3 +80,35 @@ def test_train_tokenizer_cli_rejects_non_train_jsonl_split(tmp_path: Path) -> No
 
     assert result.returncode != 0
     assert "expected-split train" in result.stderr
+
+
+def test_pretokenize_cli_rejects_mismatched_expected_split(tmp_path: Path) -> None:
+    dummy = tmp_path / "validation.jsonl"
+    dummy.write_text("{}\n", encoding="utf-8")
+    tok = tmp_path / "tokenizer.json"
+    tok.write_text("{}", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts/pretokenize.py"),
+            "--input",
+            str(dummy),
+            "--input-format",
+            "jsonl",
+            "--expected-split",
+            "validation",
+            "--split",
+            "train",
+            "--tokenizer",
+            str(tok),
+            "--output",
+            str(tmp_path / "train.bin"),
+        ],
+        text=True,
+        capture_output=True,
+        cwd=PROJECT_ROOT,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "--expected-split must equal --split" in result.stderr
