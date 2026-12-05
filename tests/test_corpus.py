@@ -1,17 +1,25 @@
 import bz2
 import hashlib
+import json
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
+import jay_llm.corpus as corpus_module
 from jay_llm.corpus import (
+    CorpusManifest,
+    CorpusRecord,
+    RawDocument,
     clean_wikitext,
     extract_gutenberg_body,
+    iter_corpus_records,
     iter_gutenberg_documents,
     iter_wikipedia_documents,
     normalize_training_text,
+    prepare_document_streams,
 )
+from jay_llm.data import split_name
 from jay_llm.sources import SourceSpec, VerifiedSource
 
 
@@ -141,3 +149,204 @@ def test_wikipedia_iterator_rejects_malformed_xml(tmp_path: Path) -> None:
 
     with pytest.raises(ElementTree.ParseError):
         list(iter_wikipedia_documents(verified_source(path, kind="wikimedia_xml_bz2")))
+
+
+def raw(document_id: str, source_id: str, text: str) -> RawDocument:
+    return RawDocument(
+        document_id=document_id,
+        source_id=source_id,
+        title=document_id,
+        revision_or_ebook_id=document_id,
+        source_url=f"https://example.invalid/{document_id}",
+        license="test-license",
+        text=text,
+    )
+
+
+def id_for_split(target: str, prefix: str) -> str:
+    for index in range(10_000):
+        candidate = f"{prefix}:{target}:{index}"
+        if split_name(candidate) == target:
+            return candidate
+    raise AssertionError(f"could not locate {target} split ID")
+
+
+def test_prepare_streams_normalizes_deduplicates_and_keeps_provenance(
+    tmp_path: Path,
+) -> None:
+    literature = [
+        raw(id_for_split("train", "book"), "book", "繁體內容" * 80),
+        raw("book:duplicate", "book", "繁體內容" * 80),
+    ]
+    wikipedia = [
+        raw(id_for_split("train", "wiki"), "wiki", "百科內容" * 80),
+        raw(id_for_split("validation", "wiki"), "wiki", "第二篇內容" * 80),
+        raw(id_for_split("test", "wiki"), "wiki", "第三篇內容" * 80),
+    ]
+
+    manifest = prepare_document_streams(
+        literature,
+        wikipedia,
+        tmp_path,
+        wikipedia_character_cap=10_000,
+    )
+    records = [
+        record
+        for split in ("train", "validation", "test")
+        for record in iter_corpus_records(tmp_path / f"{split}.jsonl", split)
+    ]
+
+    assert isinstance(manifest, CorpusManifest)
+    assert all(isinstance(record, CorpusRecord) for record in records)
+    assert len([record for record in records if record.source_id == "book"]) == 1
+    assert all("繁体" in record.text or record.source_id == "wiki" for record in records)
+    assert all(len(record.text_sha256) == 64 for record in records)
+    assert manifest.rejected_by_reason["exact_duplicate"] == 1
+    assert sum(manifest.split_document_counts.values()) == len(records)
+
+
+def test_prepare_streams_stops_wikipedia_at_character_cap(tmp_path: Path) -> None:
+    literature = [
+        raw(id_for_split(split, f"book-{split}"), "book", f"文学正文{split}" * 60)
+        for split in ("train", "validation", "test")
+    ]
+    wikipedia = [
+        raw(f"wiki:{index}", "wiki", f"百科{index}" * 80)
+        for index in range(20)
+    ]
+
+    manifest = prepare_document_streams(
+        literature,
+        wikipedia,
+        tmp_path,
+        wikipedia_character_cap=1_000,
+    )
+
+    assert manifest.source_character_counts["wiki"] <= 1_000
+    assert manifest.rejected_by_reason["wikipedia_character_cap"] >= 1
+
+
+def test_iter_corpus_records_rejects_split_mismatch(tmp_path: Path) -> None:
+    path = tmp_path / "train.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "document_id": "x",
+                "source_id": "s",
+                "title": "t",
+                "revision_or_ebook_id": "r",
+                "source_url": "https://example.invalid",
+                "license": "test",
+                "split": "validation",
+                "text_sha256": "a" * 64,
+                "character_count": 3,
+                "text": "正文内容",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="expected train"):
+        list(iter_corpus_records(path, expected_split="train"))
+
+
+@pytest.mark.parametrize("target", ["train", "validation", "test"])
+def test_split_fixture_ids_are_deterministic(target: str) -> None:
+    document_id = id_for_split(target, "stable")
+
+    assert split_name(document_id) == target
+    assert split_name(document_id) == target
+
+
+def test_prepare_streams_filters_short_text_and_preserves_mixed_text(
+    tmp_path: Path,
+) -> None:
+    literature = [
+        raw(
+            id_for_split(split, f"literature-{split}"),
+            "book",
+            f"合格文学正文{split}" * 60,
+        )
+        for split in ("train", "validation", "test")
+    ]
+    wikipedia = [
+        raw("wiki:short", "wiki", "太短"),
+        raw("wiki:mixed", "wiki", "AI 与中文 mixed text 共同出现。" * 40),
+    ]
+
+    manifest = prepare_document_streams(
+        literature,
+        wikipedia,
+        tmp_path,
+        wikipedia_character_cap=10_000,
+    )
+    records = [
+        record
+        for split in ("train", "validation", "test")
+        for record in iter_corpus_records(tmp_path / f"{split}.jsonl", split)
+    ]
+
+    assert manifest.rejected_by_reason["empty_or_short"] == 1
+    assert any("AI 与中文 mixed text" in record.text for record in records)
+
+
+def test_prepare_streams_removes_temporary_files_after_write_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents = [
+        raw(
+            id_for_split(split, f"failure-{split}"),
+            "book",
+            f"故障测试正文{split}" * 60,
+        )
+        for split in ("train", "validation", "test")
+    ]
+    calls = 0
+    original = corpus_module._write_record
+
+    def fail_on_second_write(handle, record) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated write failure")
+        original(handle, record)
+
+    monkeypatch.setattr(corpus_module, "_write_record", fail_on_second_write)
+
+    with pytest.raises(OSError, match="simulated"):
+        prepare_document_streams(documents, (), tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_prepare_streams_rejects_empty_split(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="split"):
+        prepare_document_streams(
+            [raw("only-one", "book", "唯一正文" * 60)],
+            (),
+            tmp_path,
+        )
+
+
+def test_prepare_streams_caps_wikipedia_to_four_times_literature(tmp_path: Path) -> None:
+    literature = [
+        raw(id_for_split(split, f"ratio-{split}"), "book", f"文学正文{split}" * 40)
+        for split in ("train", "validation", "test")
+    ]
+    wikipedia = [
+        raw(f"wiki-ratio:{index}", "wiki", f"维基百科内容{index}" * 60)
+        for index in range(30)
+    ]
+
+    manifest = prepare_document_streams(
+        literature,
+        wikipedia,
+        tmp_path,
+        wikipedia_character_cap=12_000_000,
+    )
+
+    assert manifest.source_character_counts["wiki"] <= manifest.source_character_counts["book"] * 4
+    assert manifest.rejected_by_reason["wikipedia_character_cap"] == 1
