@@ -1,0 +1,33 @@
+schema_version: 1
+model:
+  vocab_size: 24000
+  context_length: 128
+  embedding_dim: 128
+  num_layers: 4
+  num_heads: 4
+  ffn_hidden_dim: 512
+  dropout: 0.1
+  qkv_bias: false
+  tie_input_output_embeddings: false
+training:
+  learning_rate: 0.0005
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.02
+  weight_decay: 0.1
+  betas: [0.9, 0.95]
+  gradient_clip_norm: 1.0
+  micro_batch_size: 8
+  gradient_accumulation_steps: 4
+  max_steps: 256
+  max_runtime_minutes: 20.0
+  seed: 123
+  checkpoint_interval: 64
+paths:
+  tokenizer_dir: outputs/m2-pilot/tokenizer
+  train_manifest: outputs/m2-pilot/data/train.manifest.json
+  validation_manifest: outputs/m2-pilot/data/validation.manifest.json
+  test_manifest: outputs/m2-pilot/data/test.manifest.json
+  output_dir: outputs/m2-pilot/run
+evaluation:
+  validation_batches: 16
+prompt: "人工智能的发展"

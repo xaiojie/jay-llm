@@ -211,3 +211,28 @@ def test_config_rejects_non_mapping_evaluation(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="evaluation"):
         load_experiment_config(path)
+
+
+def test_m2_pilot_config_is_bounded_and_has_validation_paths() -> None:
+    config = load_experiment_config(PROJECT_ROOT / "configs/m2-pilot-7m.yaml")
+
+    assert config.model == ModelConfig(
+        vocab_size=24_000,
+        context_length=128,
+        embedding_dim=128,
+        num_layers=4,
+        num_heads=4,
+        ffn_hidden_dim=512,
+        dropout=0.1,
+        qkv_bias=False,
+        tie_input_output_embeddings=False,
+    )
+    assert config.training.micro_batch_size == 8
+    assert config.training.gradient_accumulation_steps == 4
+    assert config.training.max_steps == 256
+    assert config.training.max_runtime_minutes == 20.0
+    assert config.validation_batches == 16
+    assert config.validation_manifest is not None
+    assert config.validation_manifest.name == "validation.manifest.json"
+    assert config.test_manifest is not None
+    assert config.test_manifest.name == "test.manifest.json"

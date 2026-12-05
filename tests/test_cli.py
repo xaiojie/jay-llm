@@ -112,3 +112,23 @@ def test_pretokenize_cli_rejects_mismatched_expected_split(tmp_path: Path) -> No
 
     assert result.returncode != 0
     assert "--expected-split must equal --split" in result.stderr
+
+
+def test_check_mps_rejects_probe_above_ten_before_device_selection() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts/check_mps.py"),
+            "--config",
+            str(PROJECT_ROOT / "configs/smoke.yaml"),
+            "--optimizer-steps",
+            "11",
+        ],
+        text=True,
+        capture_output=True,
+        cwd=PROJECT_ROOT,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "in [1, 10]" in result.stderr

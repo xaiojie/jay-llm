@@ -64,3 +64,9 @@ def test_formal_model_parameter_count_is_frozen_and_embeddings_are_unbound() -> 
     assert count_parameters(model) == 50_045_952
     assert 45_000_000 <= count_parameters(model) <= 55_000_000
     assert model.token_embedding.weight.data_ptr() != model.output_head.weight.data_ptr()
+
+
+def test_m2_model_parameter_count_is_exact() -> None:
+    config = load_experiment_config(PROJECT_ROOT / "configs/m2-pilot-7m.yaml")
+
+    assert count_parameters(GPTModel(config.model)) == 6_952_192
