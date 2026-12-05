@@ -7,7 +7,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("script", ["train.py", "generate.py", "check_mps.py"])
+@pytest.mark.parametrize("script", ["train.py", "generate.py", "check_mps.py", "verify_sources.py"])
 def test_cli_help_exits_zero(script: str) -> None:
     result = subprocess.run(
         [sys.executable, str(PROJECT_ROOT / "scripts" / script), "--help"],

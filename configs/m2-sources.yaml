@@ -1,0 +1,101 @@
+schema_version: 1
+max_total_bytes: 300000000
+sources:
+  - source_id: zhwiki-20260701-p1p187712
+    kind: wikimedia_xml_bz2
+    path: data/raw/m2/wikipedia/zhwiki-20260701-pages-articles-multistream1.xml-p1p187712.bz2
+    url: https://dumps.wikimedia.org/zhwiki/20260701/zhwiki-20260701-pages-articles-multistream1.xml-p1p187712.bz2
+    resolved_url: https://dumps.wikimedia.org/zhwiki/20260701/zhwiki-20260701-pages-articles-multistream1.xml-p1p187712.bz2
+    license: CC BY-SA 4.0 OR GFDL
+    license_url: https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use
+    catalog_copyright: null
+    expected_bytes: 254477992
+    sha256: 9eb2b04d0a075d024e6bbebd7d2ea1e9afff0f0d8400cdffd19ca58433098b1c
+    sha1: d875bd3c8a4a2ef7ad5a52ba2006279286ca42bd
+    md5: 8f084ff6e23f78e5b6b9044e2c7d5356
+    ebook_id: null
+    title: null
+  - source_id: gutenberg-23950
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg23950.txt
+    url: https://www.gutenberg.org/ebooks/23950.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/23950/pg23950.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 1863656
+    sha256: ed422e10c16c19af7ca7b09ca0320012e60776b3d7cb054769b8f7d9a19aea7d
+    sha1: null
+    md5: null
+    ebook_id: 23950
+    title: 三國志演義
+  - source_id: gutenberg-23962
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg23962.txt
+    url: https://www.gutenberg.org/ebooks/23962.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/23962/pg23962.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 2264069
+    sha256: af3c9e408c0c58595b666ed9981b6fa1e9343f4bbc78309b1cb0818c32fc1f58
+    sha1: null
+    md5: null
+    ebook_id: 23962
+    title: 西遊記
+  - source_id: gutenberg-24032
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg24032.txt
+    url: https://www.gutenberg.org/ebooks/24032.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/24032/pg24032.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 853632
+    sha256: 98a08c88b154cfef2e6a4436f124b1e29254839c04cf0bc4538ce1fc87610393
+    sha1: null
+    md5: null
+    ebook_id: 24032
+    title: 儒林外史
+  - source_id: gutenberg-24141
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg24141.txt
+    url: https://www.gutenberg.org/ebooks/24141.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/24141/pg24141.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 1176833
+    sha256: ce0871bd42b1ac58eb8216daa59708488bfb14b1582ad0b6284c27dedfe60e4f
+    sha1: null
+    md5: null
+    ebook_id: 24141
+    title: 警世通言
+  - source_id: gutenberg-24264
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg24264.txt
+    url: https://www.gutenberg.org/ebooks/24264.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/24264/pg24264.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 2663455
+    sha256: ff1526996bf4b81807651921a85e5c1c0f1d1d123c9fa4553057ba6a3ec72011
+    sha1: null
+    md5: null
+    ebook_id: 24264
+    title: 紅樓夢
+  - source_id: gutenberg-25559
+    kind: gutenberg_text
+    path: data/raw/m2/gutenberg/pg25559.txt
+    url: https://www.gutenberg.org/ebooks/25559.txt.utf-8
+    resolved_url: https://www.gutenberg.org/cache/epub/25559/pg25559.txt
+    license: Project Gutenberg License; underlying work public domain in the USA
+    license_url: https://www.gutenberg.org/policy/license.html
+    catalog_copyright: false
+    expected_bytes: 686972
+    sha256: 6d11c37512817cbea6fe1965392eb5e3ed133164b8a37601e5835bb6bed05ad3
+    sha1: null
+    md5: null
+    ebook_id: 25559
+    title: 中國小說史略
