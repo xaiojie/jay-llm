@@ -2,7 +2,7 @@
 
 Jay-LLM is an independent, educational decoder-only GPT project. Its weights are initialized randomly; it does not wrap a cloud API, fine-tune Qwen, or use a hidden Transformers model implementation.
 
-The current scope is M0/M1 plus an M1.5 localhost completion UI: establish a reproducible Apple Silicon environment, prove a tiny end-to-end loop for a temporary ByteLevel BPE tokenizer, pretokenized data, native PyTorch GPT training, checkpoint recovery, and generation, then expose that same checkpoint through a bounded Chainlit interface. The formal `Jay-LLM-50M` corpus and training are deliberately deferred.
+The current scope covers M0/M1, the M1.5 localhost completion UI, and the M2 offline mixed-Chinese data pipeline plus a bounded 7M-parameter (`6,952,192`) MPS pretraining pilot. The formal `Jay-LLM-50M` pretraining run and instruction tuning remain deliberately deferred.
 
 ## Safety boundaries
 
@@ -24,7 +24,8 @@ The project requires Python 3.12 and PyTorch 2.9 or newer. Runtime device priori
 ## Frozen configurations
 
 - `configs/smoke.yaml`: 167,296 parameters, 40 optimizer steps, 5-minute hard ceiling.
-- `configs/jay-llm-50m.yaml`: 24K vocabulary, 512 context, 512 embedding, 8 layers, 8 heads, independent output head. This config is not run in M0/M1.
+- `configs/m2-pilot-7m.yaml`: 6,952,192 parameters, 24K vocabulary, 128 context, 128 embedding, 4 layers, 4 heads, 256 optimizer steps, 20-minute hard ceiling.
+- `configs/jay-llm-50m.yaml`: 24K vocabulary, 512 context, 512 embedding, 8 layers, 8 heads, independent output head. This config is not run in M0–M2.
 
 The design freeze and executable implementation plan are in `docs/superpowers/`.
 
@@ -118,6 +119,100 @@ uv run --group ui chainlit run scripts/chat_app.py \
 
 界面交互骨架改编自 Sebastian Raschka 的 `reasoning-from-scratch` Appendix G；来源和 Apache-2.0 许可见 `THIRD_PARTY_NOTICES.md`。
 
+## M2 reproducible workflow (offline corpus + 7M MPS pilot)
+
+M2 uses seven manually downloaded offline files under `data/raw/m2/` (`263,986,609` bytes, strictly under the 300 MB budget) verified by `configs/m2-sources.yaml`. Project code performs no corpus downloads. Full measured evidence is recorded in `docs/m2-pilot-report.md`.
+
+```bash
+# 1. Offline source verification
+uv run python scripts/verify_sources.py \
+  --catalog configs/m2-sources.yaml \
+  --output outputs/m2-pilot/manifests/source-verification.json
+
+# 2. Streaming extraction, NFKC + OpenCC t2s normalization, exact dedup, and 90/5/5 split
+uv run python scripts/prepare_corpus.py \
+  --catalog configs/m2-sources.yaml \
+  --output outputs/m2-pilot/corpus \
+  --wikipedia-character-cap 12000000
+
+# 3. Train-only 24K ByteLevel BPE tokenizer
+uv run python scripts/train_tokenizer.py \
+  --input outputs/m2-pilot/corpus/train.jsonl \
+  --input-format jsonl \
+  --expected-split train \
+  --output outputs/m2-pilot/tokenizer \
+  --vocab-size 24000
+
+# 4. Stream uint16 token shards for train, validation, and test
+uv run python scripts/pretokenize.py \
+  --input outputs/m2-pilot/corpus/train.jsonl \
+  --input-format jsonl \
+  --expected-split train \
+  --tokenizer outputs/m2-pilot/tokenizer/tokenizer.json \
+  --output outputs/m2-pilot/data/train.bin \
+  --split train \
+  --min-length 200
+
+uv run python scripts/pretokenize.py \
+  --input outputs/m2-pilot/corpus/validation.jsonl \
+  --input-format jsonl \
+  --expected-split validation \
+  --tokenizer outputs/m2-pilot/tokenizer/tokenizer.json \
+  --output outputs/m2-pilot/data/validation.bin \
+  --split validation \
+  --min-length 200
+
+uv run python scripts/pretokenize.py \
+  --input outputs/m2-pilot/corpus/test.jsonl \
+  --input-format jsonl \
+  --expected-split test \
+  --tokenizer outputs/m2-pilot/tokenizer/tokenizer.json \
+  --output outputs/m2-pilot/data/test.bin \
+  --split test \
+  --min-length 200
+
+# 5. Full-shape MPS resource probe
+uv run python scripts/check_mps.py \
+  --config configs/m2-pilot-7m.yaml \
+  --full-shape \
+  --optimizer-steps 2
+
+# 6. Two-process bounded MPS training and resume (<=20 min ceiling per run)
+uv run python scripts/train.py \
+  --config configs/m2-pilot-7m.yaml \
+  --device mps \
+  --max-steps 64
+
+uv run python scripts/train.py \
+  --config configs/m2-pilot-7m.yaml \
+  --device mps \
+  --resume outputs/m2-pilot/run/checkpoints/step-000064.pt \
+  --max-steps 256
+
+# 7. Greedy generation from the final pilot checkpoint
+uv run python scripts/generate.py \
+  --config configs/m2-pilot-7m.yaml \
+  --device mps \
+  --checkpoint outputs/m2-pilot/run/checkpoints/step-000256.pt \
+  --prompt '人工智能的发展' \
+  --max-new-tokens 32
+```
+
+### Opt-in M2 local text completion UI (not chat)
+
+The default Chainlit command above continues to load the M1 smoke checkpoint. To inspect the M2 7M pilot checkpoint in the same local text-completion interface (still stateless next-token continuation, **not** a chat model):
+
+```bash
+m2_final_checkpoint=$(find outputs/m2-pilot/run/checkpoints -maxdepth 1 -type f -name 'step-*.pt' | sort | tail -n 1)
+JAY_LLM_CONFIG=configs/m2-pilot-7m.yaml \
+JAY_LLM_CHECKPOINT="$m2_final_checkpoint" \
+JAY_LLM_DEVICE=mps \
+JAY_LLM_MAX_NEW_TOKENS=32 \
+uv run --group ui chainlit run scripts/chat_app.py --host 127.0.0.1 --port 8000 --headless
+```
+
+In the measured Task 8 pilot run, the resolved final checkpoint filename is `outputs/m2-pilot/run/checkpoints/step-000256.pt` (`step=256`, `1,048,576` cumulative tokens).
+
 ## Data policy
 
-Only the tracked, local M1 fixture may be used in this phase. It is derived from user-provided technical handoff prose and is not approved as formal pretraining data. See `docs/data-policy.md`.
+M1 smoke tests use only the tracked local fixture under `tests/fixtures/`. M2 uses the seven audited offline sources listed in `configs/m2-sources.yaml` (raw and processed corpora remain local ignored artifacts). See `docs/data-policy.md` and `docs/m2-pilot-report.md`.
