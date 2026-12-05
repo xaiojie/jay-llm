@@ -9,7 +9,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize(
     "script",
-    ["train.py", "generate.py", "check_mps.py", "verify_sources.py", "prepare_corpus.py"],
+    [
+        "train.py",
+        "generate.py",
+        "check_mps.py",
+        "verify_sources.py",
+        "prepare_corpus.py",
+        "train_tokenizer.py",
+    ],
 )
 def test_cli_help_exits_zero(script: str) -> None:
     result = subprocess.run(
@@ -44,3 +51,31 @@ def test_train_cli_rejects_target_above_frozen_config_before_loading_artifacts()
 
     assert result.returncode != 0
     assert "max_steps" in result.stderr
+
+
+def test_train_tokenizer_cli_rejects_non_train_jsonl_split(tmp_path: Path) -> None:
+    dummy = tmp_path / "validation.jsonl"
+    dummy.write_text("{}\n", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts/train_tokenizer.py"),
+            "--input",
+            str(dummy),
+            "--input-format",
+            "jsonl",
+            "--expected-split",
+            "validation",
+            "--output",
+            str(tmp_path / "out"),
+            "--vocab-size",
+            "300",
+        ],
+        text=True,
+        capture_output=True,
+        cwd=PROJECT_ROOT,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "expected-split train" in result.stderr

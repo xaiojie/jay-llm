@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -22,6 +22,8 @@ SPECIAL_TOKEN_IDS: Final[dict[str, int]] = {
     "<|bos|>": 2,
     "<|eos|>": 3,
 }
+
+TextIteratorFactory = Callable[[], Iterator[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +56,9 @@ def _combined_source_sha256(paths: Sequence[Path]) -> str:
     for path in paths:
         digest.update(path.name.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(path.read_bytes())
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -76,17 +80,7 @@ def _validate_inputs(paths: Sequence[Path], vocab_size: int) -> list[Path]:
     return resolved
 
 
-def train_tokenizer(
-    input_paths: Sequence[Path],
-    output_dir: Path,
-    vocab_size: int,
-) -> TokenizerMetadata:
-    """Train a deterministic ByteLevel BPE tokenizer and write measured metadata."""
-
-    paths = _validate_inputs(input_paths, vocab_size)
-    destination = Path(output_dir)
-    destination.mkdir(parents=True, exist_ok=True)
-
+def _new_bytelevel_bpe(vocab_size: int) -> tuple[Tokenizer, BpeTrainer]:
     tokenizer = Tokenizer(BPE(unk_token="<|unk|>", byte_fallback=True))
     tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
     tokenizer.decoder = ByteLevelDecoder()
@@ -97,31 +91,57 @@ def train_tokenizer(
         special_tokens=list(SPECIAL_TOKEN_IDS),
         initial_alphabet=ByteLevel.alphabet(),
     )
-    tokenizer.train([str(path) for path in paths], trainer)
+    return tokenizer, trainer
 
-    observed_ids = {token: tokenizer.token_to_id(token) for token in SPECIAL_TOKEN_IDS}
-    if observed_ids != SPECIAL_TOKEN_IDS:
+
+def _validate_special_ids_and_vocab(tokenizer: Tokenizer, vocab_size: int) -> None:
+    observed = {token: tokenizer.token_to_id(token) for token in SPECIAL_TOKEN_IDS}
+    if observed != SPECIAL_TOKEN_IDS:
         raise RuntimeError(
-            f"special token IDs drifted: expected {SPECIAL_TOKEN_IDS}, observed {observed_ids}"
+            f"special token IDs drifted: expected {SPECIAL_TOKEN_IDS}, observed {observed}"
         )
     if tokenizer.get_vocab_size() != vocab_size:
         raise RuntimeError(
             f"tokenizer produced {tokenizer.get_vocab_size()} tokens, expected {vocab_size}"
         )
 
+
+def _save_tokenizer(tokenizer: Tokenizer, output_dir: Path) -> Path:
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
     tokenizer_path = destination / "tokenizer.json"
     tokenizer.save(str(tokenizer_path), pretty=True)
-    tokenizer_sha256 = hashlib.sha256(tokenizer_path.read_bytes()).hexdigest()
+    return tokenizer_path
 
-    texts = [path.read_text(encoding="utf-8") for path in paths]
-    character_count = sum(len(text) for text in texts)
-    encoded_ids = [token_id for text in texts for token_id in tokenizer.encode(text).ids]
+
+def train_tokenizer_from_iterator(
+    iterator_factory: TextIteratorFactory,
+    output_dir: Path,
+    vocab_size: int,
+    *,
+    source_files: Sequence[Path],
+) -> TokenizerMetadata:
+    """Train a ByteLevel BPE tokenizer from a repeatable text iterator and record metadata."""
+
+    paths = _validate_inputs(source_files, vocab_size)
+    tokenizer, trainer = _new_bytelevel_bpe(vocab_size)
+    tokenizer.train_from_iterator(iterator_factory(), trainer=trainer)
+    _validate_special_ids_and_vocab(tokenizer, vocab_size)
+    tokenizer_path = _save_tokenizer(tokenizer, output_dir)
+
+    character_count = 0
+    token_count = 0
+    unk_count = 0
     unk_id = SPECIAL_TOKEN_IDS["<|unk|>"]
-    unk_count = encoded_ids.count(unk_id)
-    token_count = len(encoded_ids)
-    if token_count == 0:
-        raise RuntimeError("trained tokenizer produced no tokens for its corpus")
+    for text in iterator_factory():
+        character_count += len(text)
+        ids = tokenizer.encode(text, add_special_tokens=False).ids
+        token_count += len(ids)
+        unk_count += ids.count(unk_id)
+    if character_count == 0 or token_count == 0:
+        raise RuntimeError("tokenizer source produced no text or tokens")
 
+    tokenizer_sha256 = hashlib.sha256(tokenizer_path.read_bytes()).hexdigest()
     metadata = TokenizerMetadata(
         schema_version=1,
         tokenizer_type="bytelevel_bpe",
@@ -138,11 +158,33 @@ def train_tokenizer(
         character_coverage=(character_count - unk_count) / character_count,
         compression_ratio=character_count / token_count,
     )
-    (destination / "metadata.json").write_text(
+    metadata_path = Path(output_dir) / "metadata.json"
+    metadata_path.write_text(
         json.dumps(metadata.to_dict(), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return metadata
+
+
+def train_tokenizer(
+    input_paths: Sequence[Path],
+    output_dir: Path,
+    vocab_size: int,
+) -> TokenizerMetadata:
+    """Train a deterministic ByteLevel BPE tokenizer from plaintext files."""
+
+    paths = _validate_inputs(input_paths, vocab_size)
+
+    def iterator_factory() -> Iterator[str]:
+        for path in paths:
+            yield path.read_text(encoding="utf-8")
+
+    return train_tokenizer_from_iterator(
+        iterator_factory,
+        output_dir,
+        vocab_size,
+        source_files=paths,
+    )
 
 
 def load_tokenizer(path: Path) -> Tokenizer:
