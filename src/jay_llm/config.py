@@ -95,6 +95,17 @@ class ExperimentConfig:
     train_manifest: Path
     output_dir: Path
     prompt: str
+    validation_manifest: Path | None = None
+    test_manifest: Path | None = None
+    validation_batches: int = 1
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.validation_batches, bool)
+            or not isinstance(self.validation_batches, int)
+            or self.validation_batches <= 0
+        ):
+            raise ValueError("evaluation.validation_batches must be a positive integer")
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any], project_root: Path) -> ExperimentConfig:
@@ -126,6 +137,8 @@ class ExperimentConfig:
         if not isinstance(prompt, str) or not prompt:
             raise ValueError("prompt must be a non-empty string")
 
+        validation_batches = _parse_validation_batches(raw)
+
         return cls(
             model=model,
             training=training,
@@ -133,6 +146,11 @@ class ExperimentConfig:
             train_manifest=_resolve_path(project_root, paths_raw, "train_manifest"),
             output_dir=_resolve_path(project_root, paths_raw, "output_dir"),
             prompt=prompt,
+            validation_manifest=_optional_resolved_path(
+                project_root, paths_raw, "validation_manifest"
+            ),
+            test_manifest=_optional_resolved_path(project_root, paths_raw, "test_manifest"),
+            validation_batches=validation_batches,
         )
 
 
@@ -149,6 +167,34 @@ def _resolve_path(project_root: Path, paths: dict[str, Any], key: str) -> Path:
         raise ValueError(f"paths.{key} must be a non-empty string")
     path = Path(value)
     return path if path.is_absolute() else project_root / path
+
+
+def _optional_resolved_path(
+    project_root: Path,
+    paths: dict[str, Any],
+    key: str,
+) -> Path | None:
+    value = paths.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"paths.{key} must be null or a non-empty string")
+    path = Path(value)
+    return path if path.is_absolute() else project_root / path
+
+
+def _parse_validation_batches(raw: dict[str, Any]) -> int:
+    if "evaluation" not in raw:
+        return 1
+    evaluation = raw["evaluation"]
+    if not isinstance(evaluation, dict):
+        raise ValueError("evaluation must be a mapping")
+    if set(evaluation) != {"validation_batches"}:
+        raise ValueError("evaluation must contain exactly validation_batches")
+    value = evaluation["validation_batches"]
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError("evaluation.validation_batches must be a positive integer")
+    return value
 
 
 def load_experiment_config(path: Path) -> ExperimentConfig:

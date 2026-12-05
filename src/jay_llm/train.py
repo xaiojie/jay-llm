@@ -30,6 +30,8 @@ class TrainingResult:
     elapsed_seconds: float
     metrics_path: Path
     latest_checkpoint: Path
+    stopped_early: bool = False
+    stop_reason: str | None = None
 
 
 def seed_everything(seed: int) -> None:
@@ -108,22 +110,28 @@ def evaluate_loss(
     micro_batch_index: int,
     device: torch.device,
     overfit_single_batch: bool = False,
+    num_batches: int = 1,
 ) -> float:
-    """Evaluate one deterministic batch without consuming training RNG."""
+    """Evaluate one or more deterministic batches without consuming training RNG."""
 
-    inputs, targets = _batch_at(
-        dataset,
-        micro_batch_size=micro_batch_size,
-        micro_batch_index=micro_batch_index,
-        overfit_single_batch=overfit_single_batch,
-    )
+    if num_batches <= 0:
+        raise ValueError("num_batches must be positive")
+    losses: list[float] = []
     was_training = model.training
     model.eval()
     try:
         with torch.inference_mode():
-            return _loss_for_batch(model, inputs, targets, device).item()
+            for offset in range(num_batches):
+                inputs, targets = _batch_at(
+                    dataset,
+                    micro_batch_size=micro_batch_size,
+                    micro_batch_index=micro_batch_index + offset,
+                    overfit_single_batch=overfit_single_batch,
+                )
+                losses.append(_loss_for_batch(model, inputs, targets, device).item())
     finally:
         model.train(was_training)
+    return sum(losses) / len(losses)
 
 
 def _gradients_are_finite(model: nn.Module) -> bool:
@@ -151,12 +159,15 @@ def train_steps(
     resume_path: Path | None = None,
     overfit_single_batch: bool = False,
     validation_dataset: Dataset[tuple[torch.Tensor, torch.Tensor]] | None = None,
+    validation_batches: int = 1,
 ) -> TrainingResult:
     """Train up to a total target step with exact save/resume semantics."""
 
     target = training_config.max_steps if target_steps is None else target_steps
     if not 0 < target <= training_config.max_steps:
         raise ValueError("target_steps must be in [1, training_config.max_steps]")
+    if validation_batches <= 0:
+        raise ValueError("validation_batches must be positive")
     destination = Path(output_dir).resolve()
     checkpoint_dir = destination / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -199,12 +210,25 @@ def train_steps(
     invocation_start = time.monotonic()
     invocation_start_tokens = state.tokens_seen
     latest_checkpoint = Path(resume_path).resolve() if resume_path is not None else checkpoint_dir
+    stopped_early = False
+    stop_reason: str | None = None
 
     with metrics_path.open(metrics_mode, encoding="utf-8") as metrics_file:
         while state.step < target:
-            elapsed_before_update = time.monotonic() - invocation_start
-            if elapsed_before_update >= training_config.max_runtime_minutes * 60:
-                raise TimeoutError("training reached max_runtime_minutes before the target step")
+            if time.monotonic() - invocation_start >= training_config.max_runtime_minutes * 60:
+                latest_checkpoint = save_checkpoint(
+                    checkpoint_dir / f"step-{state.step:06d}.pt",
+                    model,
+                    optimizer,
+                    scheduler,
+                    state,
+                    model_config,
+                    training_config,
+                    tokenizer_sha256,
+                )
+                stopped_early = True
+                stop_reason = "max_runtime_minutes"
+                break
 
             learning_rate = scheduler.step()
             optimizer.zero_grad(set_to_none=True)
@@ -258,6 +282,7 @@ def train_steps(
                     micro_batch_size=training_config.micro_batch_size,
                     micro_batch_index=0,
                     device=device,
+                    num_batches=validation_batches,
                 )
                 metrics["validation_loss"] = validation_loss
                 metrics["validation_perplexity"] = _perplexity(validation_loss)
@@ -291,4 +316,6 @@ def train_steps(
         elapsed_seconds=time.monotonic() - invocation_start,
         metrics_path=metrics_path,
         latest_checkpoint=latest_checkpoint,
+        stopped_early=stopped_early,
+        stop_reason=stop_reason,
     )

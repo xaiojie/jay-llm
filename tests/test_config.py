@@ -102,3 +102,112 @@ prompt: Jay-LLM
 
     with pytest.raises(ValueError, match="30"):
         load_experiment_config(config_path)
+
+
+def write_experiment_yaml(
+    tmp_path: Path,
+    *,
+    validation_manifest: str,
+    test_manifest: str,
+    validation_batches: int,
+) -> Path:
+    path = tmp_path / "experiment.yaml"
+    path.write_text(
+        f"""schema_version: 1
+model:
+  vocab_size: 64
+  context_length: 8
+  embedding_dim: 32
+  num_layers: 1
+  num_heads: 4
+  ffn_hidden_dim: 64
+  dropout: 0.0
+  qkv_bias: false
+  tie_input_output_embeddings: false
+training:
+  learning_rate: 0.001
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.0
+  weight_decay: 0.0
+  betas: [0.9, 0.95]
+  gradient_clip_norm: 1.0
+  micro_batch_size: 1
+  gradient_accumulation_steps: 1
+  max_steps: 2
+  max_runtime_minutes: 1.0
+  seed: 123
+  checkpoint_interval: 1
+paths:
+  tokenizer_dir: tokenizer
+  train_manifest: data/train.manifest.json
+  validation_manifest: {validation_manifest}
+  test_manifest: {test_manifest}
+  output_dir: run
+evaluation:
+  validation_batches: {validation_batches}
+prompt: Jay-LLM
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_config_loads_optional_validation_test_and_evaluation_values(
+    tmp_path: Path,
+) -> None:
+    path = write_experiment_yaml(
+        tmp_path,
+        validation_manifest="data/validation.manifest.json",
+        test_manifest="data/test.manifest.json",
+        validation_batches=16,
+    )
+
+    config = load_experiment_config(path)
+
+    assert config.validation_manifest == tmp_path / "data/validation.manifest.json"
+    assert config.test_manifest == tmp_path / "data/test.manifest.json"
+    assert config.validation_batches == 16
+
+
+def test_existing_smoke_config_keeps_optional_defaults() -> None:
+    config = load_experiment_config(PROJECT_ROOT / "configs/smoke.yaml")
+
+    assert config.validation_manifest is None
+    assert config.test_manifest is None
+    assert config.validation_batches == 1
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_config_rejects_nonpositive_validation_batches(
+    tmp_path: Path,
+    value: int,
+) -> None:
+    path = write_experiment_yaml(
+        tmp_path,
+        validation_manifest="data/validation.manifest.json",
+        test_manifest="data/test.manifest.json",
+        validation_batches=value,
+    )
+
+    with pytest.raises(ValueError, match="validation_batches"):
+        load_experiment_config(path)
+
+
+def test_config_rejects_non_mapping_evaluation(tmp_path: Path) -> None:
+    path = write_experiment_yaml(
+        tmp_path,
+        validation_manifest="data/validation.manifest.json",
+        test_manifest="data/test.manifest.json",
+        validation_batches=16,
+    )
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace(
+            "evaluation:\n  validation_batches: 16",
+            "evaluation: []",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="evaluation"):
+        load_experiment_config(path)

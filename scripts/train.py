@@ -28,6 +28,23 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def load_dataset(
+    manifest_path: Path,
+    *,
+    expected_split: str,
+    tokenizer_sha256: str,
+    context_length: int,
+) -> TokenWindowDataset:
+    """Load one validated token shard manifest matching split and tokenizer identity."""
+
+    manifest = load_token_shard_manifest(manifest_path)
+    if manifest.split != expected_split:
+        raise ValueError(f"expected {expected_split} manifest, observed {manifest.split}")
+    if manifest.tokenizer_sha256 != tokenizer_sha256:
+        raise ValueError(f"{expected_split} tokenizer SHA-256 mismatch")
+    return TokenWindowDataset(manifest, context_length=context_length, stride=context_length)
+
+
 def main() -> None:
     args = parse_args()
     config = load_experiment_config(args.config)
@@ -46,13 +63,22 @@ def main() -> None:
             f"config vocab_size {config.model.vocab_size} does not match tokenizer "
             f"{tokenizer.get_vocab_size()}"
         )
-    manifest = load_token_shard_manifest(config.train_manifest)
-    if manifest.tokenizer_sha256 != tokenizer_sha256:
-        raise ValueError("training manifest tokenizer SHA-256 does not match tokenizer.json")
-    dataset = TokenWindowDataset(
-        manifest,
+
+    dataset = load_dataset(
+        config.train_manifest,
+        expected_split="train",
+        tokenizer_sha256=tokenizer_sha256,
         context_length=config.model.context_length,
-        stride=config.model.context_length,
+    )
+    validation_dataset = (
+        load_dataset(
+            config.validation_manifest,
+            expected_split="validation",
+            tokenizer_sha256=tokenizer_sha256,
+            context_length=config.model.context_length,
+        )
+        if config.validation_manifest is not None
+        else None
     )
 
     seed_everything(config.training.seed)
@@ -68,6 +94,8 @@ def main() -> None:
         target_steps=target_steps,
         resume_path=args.resume,
         overfit_single_batch=args.overfit_single_batch,
+        validation_dataset=validation_dataset,
+        validation_batches=config.validation_batches,
     )
     summary = {
         "device": device.type,
@@ -81,6 +109,8 @@ def main() -> None:
         "elapsed_seconds": result.elapsed_seconds,
         "metrics_path": str(result.metrics_path),
         "latest_checkpoint": str(result.latest_checkpoint),
+        "stopped_early": result.stopped_early,
+        "stop_reason": result.stop_reason,
     }
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
 

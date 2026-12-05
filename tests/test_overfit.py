@@ -8,7 +8,7 @@ from torch.utils.data import Dataset
 
 from jay_llm.config import ModelConfig, TrainingConfig
 from jay_llm.model import GPTModel
-from jay_llm.train import train_steps
+from jay_llm.train import evaluate_loss, train_steps
 
 TOKENIZER_SHA = "c" * 64
 
@@ -181,3 +181,83 @@ def test_gradient_accumulation_advances_micro_batch_and_token_counters(tmp_path:
 
     assert result.state.micro_batches_seen == 2
     assert result.state.tokens_seen == 2 * 4 * 8
+
+
+class AlternatingPatternDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
+    def __init__(self) -> None:
+        self.examples = (
+            (
+                torch.tensor([4, 5, 6, 7, 4, 5, 6, 7]),
+                torch.tensor([5, 6, 7, 4, 5, 6, 7, 4]),
+            ),
+            (
+                torch.tensor([8, 9, 10, 11, 8, 9, 10, 11]),
+                torch.tensor([9, 10, 11, 8, 9, 10, 11, 8]),
+            ),
+        )
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        inputs, targets = self.examples[index]
+        return inputs.clone(), targets.clone()
+
+
+def test_evaluate_loss_averages_requested_batches() -> None:
+    torch.manual_seed(123)
+    config = model_config()
+    model = GPTModel(config)
+    dataset = AlternatingPatternDataset()
+
+    first = evaluate_loss(
+        model,
+        dataset,
+        micro_batch_size=1,
+        micro_batch_index=0,
+        device=torch.device("cpu"),
+        num_batches=1,
+    )
+    second = evaluate_loss(
+        model,
+        dataset,
+        micro_batch_size=1,
+        micro_batch_index=1,
+        device=torch.device("cpu"),
+        num_batches=1,
+    )
+    first_two = evaluate_loss(
+        model,
+        dataset,
+        micro_batch_size=1,
+        micro_batch_index=0,
+        device=torch.device("cpu"),
+        num_batches=2,
+    )
+
+    assert first_two == pytest.approx((first + second) / 2)
+
+
+def test_runtime_limit_returns_and_saves_completed_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((0.0, 0.0, 0.0, 120.0, 120.0, 120.0))
+    monkeypatch.setattr("jay_llm.train.time.monotonic", lambda: next(clock))
+    settings = training_config(max_steps=2, checkpoint_interval=2)
+
+    result = train_steps(
+        GPTModel(model_config()),
+        RepeatedPatternDataset(),
+        model_config(),
+        settings,
+        TOKENIZER_SHA,
+        tmp_path,
+        device=torch.device("cpu"),
+        target_steps=2,
+    )
+
+    assert result.state.step == 1
+    assert result.stopped_early
+    assert result.stop_reason == "max_runtime_minutes"
+    assert result.latest_checkpoint.name == "step-000001.pt"
